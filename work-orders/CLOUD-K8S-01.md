@@ -41,3 +41,14 @@ negative egress testing are still NOT_RUN; the manifest alone is not proof.
 Cleanup checks use a successful Docker query to distinguish confirmed absence
 from a failed daemon query; forced runner cancellation can still leave cleanup
 UNKNOWN until verified. No new cluster or workflow run has occurred.
+
+Second review follow-up: both test and fallback cleanup explicitly target the
+verified local Docker socket and require a run-specific container label before
+removal. The run-specific directory contains an ownership marker; cleanup
+checks its absence. Checkout has a two-minute cap. Verify quota readback and
+Traefik port-forward readiness; require three distinct direct backend
+signatures, and write/read the PVC marker using exact named pods with UID
+checks. These are candidate test-oracle corrections, not proof of behavior.
+The manual dispatch remains an externally controlled one-use authorization,
+not a consumed token. No environment protection rule, private-network egress
+enforcement, runtime, cost or cleanup outcome is asserted.
