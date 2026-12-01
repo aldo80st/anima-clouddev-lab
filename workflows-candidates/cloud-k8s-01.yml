@@ -1,4 +1,4 @@
-# Inactive candidate. A reviewer and owner must promote to the default branch.
+# Manual, D0 only. Promote after independent review; no automated trigger.
 name: CLOUD-K8S-01
 on:
   workflow_dispatch:
@@ -7,21 +7,8 @@ on:
         description: "Approved order: CLOUD-K8S-01"
         required: true
         type: string
-      candidate_sha:
-        description: "Reviewed full commit SHA (40 hex characters)"
-        required: true
-        type: string
-      k3d_version:
-        required: true
-        type: string
-      k3d_sha256:
-        required: true
-        type: string
-      kubectl_sha256:
-        required: true
-        type: string
-      k3s_image:
-        description: "Reviewed ghcr.io/k3s-io/k3s@sha256 digest"
+      reviewed_sha:
+        description: "Exact reviewed default-branch commit SHA"
         required: true
         type: string
 permissions:
@@ -31,28 +18,24 @@ concurrency:
   cancel-in-progress: false
 jobs:
   test:
-    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false && inputs.admission == 'CLOUD-K8S-01'
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false && github.ref == 'refs/heads/main' && inputs.admission == 'CLOUD-K8S-01' && inputs.reviewed_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
       D0_APPROVED: ${{ inputs.admission }}
-      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-      K3D_VERSION: ${{ inputs.k3d_version }}
-      K3D_SHA256: ${{ inputs.k3d_sha256 }}
-      KUBECTL_VERSION: v1.37.2
-      KUBECTL_SHA256: ${{ inputs.kubectl_sha256 }}
-      K3S_IMAGE: ${{ inputs.k3s_image }}
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
     steps:
       - name: Checkout public reviewed revision without credentials
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
           git init candidate
           git -C candidate remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-          git -C candidate fetch --no-tags --depth=1 origin "$CANDIDATE_SHA"
+          git -C candidate fetch --no-tags --depth=1 origin "$REVIEWED_SHA"
           git -C candidate checkout --detach FETCH_HEAD
-          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$REVIEWED_SHA"
           bash -n candidate/fixtures/kubernetes/run.sh
       - name: Run isolated Kubernetes proof
         shell: bash
