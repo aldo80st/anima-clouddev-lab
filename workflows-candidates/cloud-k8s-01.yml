@@ -59,6 +59,7 @@ jobs:
           docker info --format '{{.ServerVersion}}' >/dev/null
           # Independent, read-only verification: never delete an unclaimed resource.
           remaining=$(docker ps -aq --filter "name=^/${cluster}$")
-          test -z "$remaining"
+          labels=$(docker ps -aq --filter "label=org.anima.d0-run=$cluster")
+          [[ -z "$remaining" && -z "$labels" ]]
           [[ ! -e "$work" && ! -L "$work" ]]
           echo 'CLEANUP_CONFIRMED'

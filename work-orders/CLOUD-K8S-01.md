@@ -62,3 +62,12 @@ boundary. Quota readback compares exact hard limits. Each ingress must match
 its intended direct backend and differ from both alternatives under the same
 Host header. This is a static candidate correction; runtime and independent
 review of the final SHA remain pending.
+
+Fourth review follow-up: invoke the checksum-verified kubectl by exact path
+rather than prepending an unclaimed directory to PATH. Separate native
+Docker create/start to capture identity before startup. Cleanup confirmation
+requires the cleanup operations themselves to succeed and successful empty
+queries by both run name and label; fallback only verifies. An interrupted
+create with no captured ID remains a conservative UNKNOWN if a residual
+resource is found. Static verification only; final exact-SHA independent
+review and all external gates remain pending.

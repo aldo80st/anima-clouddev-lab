@@ -15,29 +15,31 @@ cluster="cloud-k8s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 [[ -d "${RUNNER_TEMP:?}" && ! -L "$RUNNER_TEMP" ]]
 work="$RUNNER_TEMP/$cluster"
 export KUBECONFIG="$work/kubeconfig"
-export PATH="$work:$PATH"
 pf=''
 ref_pf=''
 created_id=""
 owned_work=0
 cleanup(){
   rc=$?
+  cleanup_ok=1
   trap - EXIT
   if [[ -n "$ref_pf" ]]; then kill "$ref_pf" 2>/dev/null || true; fi
   if [[ -n "$pf" ]]; then kill "$pf" 2>/dev/null || true; fi
   if [[ -n "$created_id" ]]; then
-    if [[ "$(docker inspect --format '{{index .Config.Labels "org.anima.d0-run"}}' "$created_id" 2>/dev/null)" == "$cluster" ]]; then
-      docker rm -f -v "$created_id" >/dev/null || rc=1
-    else rc=1
+    if [[ "$created_id" =~ ^[a-f0-9]{64}$ ]] && [[ "$(docker inspect --format '{{index .Config.Labels "org.anima.d0-run"}}' "$created_id" 2>/dev/null)" == "$cluster" ]]; then
+      docker rm -f -v "$created_id" >/dev/null || cleanup_ok=0
+    else cleanup_ok=0
     fi
   fi
   if ((owned_work)); then
     if [[ -d "$work" && ! -L "$work" && -O "$work" ]]; then
-      rm -rf -- "$work" || rc=1
-    else rc=1
+      rm -rf -- "$work" || cleanup_ok=0
+    else cleanup_ok=0
     fi
   fi
-  if ids=$(docker ps -aq --filter "name=^/${cluster}$") && [[ -z "$ids" && ! -e "$work" && ! -L "$work" ]]; then
+  if ((cleanup_ok)) && ids=$(docker ps -aq --filter "name=^/${cluster}$") &&
+     labels=$(docker ps -aq --filter "label=org.anima.d0-run=$cluster") &&
+     [[ -z "$ids" && -z "$labels" && ! -e "$work" && ! -L "$work" ]]; then
     echo 'CLEANUP_CONFIRMED'
   else
     echo 'CLEANUP_UNKNOWN_OR_FAILED'; rc=1
@@ -60,12 +62,14 @@ df -h .
 curl -fsSL --retry 2 --max-time 45 "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$work/kubectl"
 printf '%s  %s\n' "$KUBECTL_SHA256" "$work/kubectl" | sha256sum -c -
 chmod 700 "$work/kubectl"
+kubectl(){ "$work/kubectl" "$@"; }
 kubectl version --client
 # Official K3s-in-Docker method; privileged ONLY inside disposable hosted runner.
 if docker container inspect "$cluster" >/dev/null 2>&1; then exit 1; fi
 docker pull --platform linux/amd64 "$K3S_IMAGE"
-created_id=$(docker run -d --privileged --label "org.anima.d0-run=$cluster" --name "$cluster" --hostname "$cluster" --publish 127.0.0.1:16443:6443 --mount "type=bind,source=$PWD/traefik-config.yaml,target=/var/lib/rancher/k3s/server/manifests/d0-traefik-config.yaml,readonly" "$K3S_IMAGE" server --disable=servicelb --tls-san=127.0.0.1)
+created_id=$(docker create --privileged --label "org.anima.d0-run=$cluster" --name "$cluster" --hostname "$cluster" --publish 127.0.0.1:16443:6443 --mount "type=bind,source=$PWD/traefik-config.yaml,target=/var/lib/rancher/k3s/server/manifests/d0-traefik-config.yaml,readonly" "$K3S_IMAGE" server --disable=servicelb --tls-san=127.0.0.1)
 [[ "$created_id" =~ ^[a-f0-9]{64}$ ]]
+docker start "$created_id" >/dev/null
 for _ in $(seq 1 60); do
   if docker cp "$cluster:/etc/rancher/k3s/k3s.yaml" "$work/kubeconfig.raw" 2>/dev/null; then break; fi
   test "$(docker inspect -f '{{.State.Running}}' "$cluster")" = true
