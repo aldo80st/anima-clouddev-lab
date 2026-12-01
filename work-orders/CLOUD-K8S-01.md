@@ -1,20 +1,22 @@
-# CLOUD-K8S-01 — candidate / NOT_RUN
+# CLOUD-K8S-01 — authorized single pilot / candidate / NOT_RUN
 
-Scope: one manually admitted D0 test in a disposable public-repository GitHub-hosted Linux VM. No private repo checkout, production endpoint, credentials, actual identities, tunnels, persistent cloud service, or deploy. Generic synthetic fixture independent of any internal inventory. No schedule, PR trigger or automatic execution. Cost target 0 MXN; no cache, artifact upload, paid runner, API billing or self-hosted runner. Standard public runners are free according to GitHub documentation; confirm actual repo visibility, Actions enablement, applicable billing rules and global cloud concurrency before dispatch. Hosted ephemeral VM Docker daemon is privileged infrastructure; this route requires a bounded Docker-use admission under the no-admin policy. No sudo or privileged external hosts.
+Scope: one manually admitted D0 test in a disposable public-repository GitHub-hosted standard Ubuntu 24.04 VM. Owner authorized Docker on this runner only, zero incremental cost, public/synthetic data, destruction of the cluster, no private infrastructure. No scheduled or automatic trigger. No private repository checkout, production endpoint, credentials, cloud service persistence, paid runner, cache or artifact upload. GitHub API readback: public repo; Actions enabled; default workflow token read-only; PR approval disabled; zero workflow runs at preflight. Public standard hosted runners are free per GitHub billing docs. Global concurrency and independent review remain mandatory gates.
 
-References:
-- https://docs.github.com/en/actions/concepts/billing-and-usage
-- https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow
-- https://k3d.io/v5.8.3/usage/commands/
-- https://github.com/k3d-io/k3d/releases
-- https://github.com/k3d-io/k3d/issues/1710 (review version-specific security before admission; no automatic selection of v5.9.0)
-- https://github.com/k3s-io/k3s/pkgs/container/k3s/
-- https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/
+## Corrected runtime
 
-Before dispatch: independent reviewer checks candidate SHA, versions and vulnerabilities, official amd64 release digests for k3d and kubectl v1.37.2, k3s Linux/amd64 OCI digest for v1.37.2-k3s1, and fixture images/version provenance. Record exact inputs and one attempt approval. Review runner isolation and allowed public registry/download endpoints. If any prerequisite fails, HOLD. No automatic retry.
+- k3d v5.9.0 rejected: upstream open high-severity dependency report #1731. Earlier candidate incorrectly referenced #1710, which concerns registry image update.
+- Use official K3s container directly per https://docs.k3s.io/advanced#running-k3s-in-docker. Its privileged container is restricted to the disposable GitHub-hosted VM, never on a shared/self-hosted node. API mapped to loopback only. No sudo, no private networks, no Docker socket passed into workloads, no production access. The VM boundary is the isolation boundary; privileged Docker is not a sandbox.
+- Official linux/amd64 K3s v1.37.2-k3s1 manifest digest: sha256:bc340b84540f351ae23a1cef63b93d05bab20e12318d8186d60ce127c10d2124.
+- kubectl v1.37.2 linux/amd64 official checksum obtained from https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl.sha256 : c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4. Runtime must verify downloaded binary; not downloaded in preflight.
+- Workload manifest digests queried from official registry entries for nginx:1.28-alpine, adguard/adguardhome:v0.107.79, louislam/uptime-kuma:2.5.5; recorded in stack.yaml. Upstream K3s advisory affected versions reviewed, v1.37.2 not in listed ranges. Full image CVE/SBOM and independent review still pending.
+- No claims of vulnerability-free software. K3s bundled controller images are governed by the pinned K3s release; runtime IDs recorded for fixture pods.
 
-Candidate workflow is intentionally stored outside .github/workflows; owner must review/promote it into .github/workflows/cloud-k8s-01.yml on the default branch and enable GitHub Actions if disabled. GitHub requires the workflow file on default branch for manual dispatch. Do not trigger merely by reading this order. Dispatch only approved revision with inputs, no secrets. Existing CLOUDDEV-01 OPA pilot remains separate and unmodified. A successful Kubernetes experiment does not automatically approve that pilot, Claude Cloud, private data access or deployment.
+## Activation gate
 
-Tests: Kubernetes API readiness; bundled Traefik as ClusterIP; server-side schema; three real workloads (generic static Nginx portal, AdGuard setup UI, Uptime Kuma); three routes; unrecognized host 404; monitor volume survives restart; no app NodePort/LoadBalancer; cluster deletion. NetworkPolicy restricts pod ingress/egress; enforcement, DNS query behavior, application setup, backup/restore, TLS and adversarial isolation tests are NOT_RUN until explicitly tested. HTTP checks do not certify full application functionality. Image tags are version pinned; runtime image IDs are logged. No public ingress or production routes. Evidence: run/attempt, candidate SHA, UTC, versions, resources, exit status, test logs and cleanup, independent review on exact SHA. No run exists yet; code preparation only.
+Workflow staged on review branch at .github/workflows/cloud-k8s-01.yml; manual dispatch only on main, exact reviewed main SHA required. Candidate remains inert before promotion. No automatic retry. Contract prohibits agent merge/write to main; obtain independent review of exact candidate and owner promotion of reviewed content. Confirm no active cloud pilot and actual standard runner/billing eligibility. Then dispatch once using admission CLOUD-K8S-01 and reviewed_sha equal to the promoted main SHA. Verify run ID and reconcile before any retry; do not auto-dispatch after an unknown response. No PR with trigger title of other CloudDev order. Existing CLOUDDEV-01 OPA pilot remains separate and unmodified.
 
-After one attempt, disable the manual workflow or revoke route per approval; review evidence before any further dispatch. No merge/deploy to private infrastructure by this pilot.
+Tests: API readiness; bundled Traefik as ClusterIP; server-side schema; portal, DNS setup UI and Kuma deployment; three ingress routes; unknown host 404; marker persists across pod recreation; no app NodePort/LoadBalancer; container and temporary kubeconfig cleanup. NetworkPolicy restricts pod ingress/egress, but enforcement, DNS behavior, application setup, backup/restore, TLS and adversarial isolation remain NOT_RUN until separately tested. HTTP checks do not certify full application function.
+
+Evidence: exact run/attempt, SHA, UTC, versions, resources, exit status, test logs, cleanup, independent review. After the authorized attempt, disable the workflow and review evidence; no recurring schedule or promotion into private infrastructure. No run exists at this checkpoint.
+
+References: https://github.com/k3d-io/k3d/issues/1731 ; https://github.com/k3s-io/k3s/pkgs/container/k3s/ ; https://github.com/k3s-io/k3s/security/advisories ; https://docs.github.com/en/actions/concepts/billing-and-usage ; https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow .
