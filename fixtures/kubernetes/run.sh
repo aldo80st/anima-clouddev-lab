@@ -5,10 +5,9 @@ umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux ]]
 [[ "${D0_APPROVED:-}" == CLOUD-K8S-01 ]]
 [[ "$(id -u)" != 0 ]]
-[[ "${K3S_IMAGE:-}" =~ ^ghcr\.io/k3s-io/k3s@sha256:[0-9a-f]{64}$ ]]
-[[ "${K3D_SHA256:-}" =~ ^[0-9a-f]{64}$ && "${KUBECTL_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]
-[[ "${K3D_VERSION:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-[[ "${KUBECTL_VERSION:-}" == v1.37.2 ]]
+K3S_IMAGE='ghcr.io/k3s-io/k3s@sha256:bc340b84540f351ae23a1cef63b93d05bab20e12318d8186d60ce127c10d2124'
+KUBECTL_SHA256='c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4'
+KUBECTL_VERSION=v1.37.2
 [[ "$(uname -m)" == x86_64 ]]
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -22,8 +21,10 @@ cleanup(){
   trap - EXIT
   if [[ -n "$pf" ]]; then kill "$pf" 2>/dev/null || true; fi
   if ((created)); then
-    if ! k3d cluster delete "$cluster"; then rc=1; fi
-    if k3d cluster list -o json | python3 -c 'import json,sys; sys.exit(0 if any(x["name"]==sys.argv[1] for x in json.load(sys.stdin)) else 1)' "$cluster"; then rc=1; fi
+    if docker container inspect "$cluster" >/dev/null 2>&1; then
+      if ! docker rm -f -v "$cluster" >/dev/null; then rc=1; fi
+    fi
+    if docker container inspect "$cluster" >/dev/null 2>&1; then rc=1; fi
   fi
   rm -rf "$work"
   echo "cleanup_exit=$rc utc=$(date -u +%FT%TZ)"
@@ -34,18 +35,28 @@ echo "start_utc=$(date -u +%FT%TZ) sha=$(git rev-parse HEAD) run=$GITHUB_RUN_ID 
 docker info --format 'Docker {{.ServerVersion}}'
 free -m
 df -h .
-curl -fsSL --retry 2 "https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-amd64" -o "$work/k3d"
-printf '%s  %s\n' "$K3D_SHA256" "$work/k3d" | sha256sum -c -
 curl -fsSL --retry 2 "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$work/kubectl"
 printf '%s  %s\n' "$KUBECTL_SHA256" "$work/kubectl" | sha256sum -c -
-chmod 700 "$work/k3d" "$work/kubectl"
-k3d version
+chmod 700 "$work/kubectl"
 kubectl version --client
-# No pre-existing cluster or external listener. Only this runner's Docker daemon.
-test "$(k3d cluster list -o json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 0
+# Official K3s-in-Docker method; privileged ONLY inside disposable hosted runner.
+if docker container inspect "$cluster" >/dev/null 2>&1; then exit 1; fi
+docker pull --platform linux/amd64 "$K3S_IMAGE"
 created=1
-k3d cluster create "$cluster" --image "$K3S_IMAGE" --servers 1 --agents 0 --api-port 127.0.0.1:16443 --k3s-arg '--disable=servicelb@server:0' --volume "$PWD/traefik-config.yaml:/var/lib/rancher/k3s/server/manifests/d0-traefik-config.yaml@server:0" --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 180s
-k3d kubeconfig get "$cluster" > "$KUBECONFIG"
+docker run -d --privileged --name "$cluster" --hostname "$cluster" --publish 127.0.0.1:16443:6443 --mount "type=bind,source=$PWD/traefik-config.yaml,target=/var/lib/rancher/k3s/server/manifests/d0-traefik-config.yaml,readonly" "$K3S_IMAGE" server --disable=servicelb --tls-san=127.0.0.1 >/dev/null
+for i in $(seq 1 60); do
+  if docker cp "$cluster:/etc/rancher/k3s/k3s.yaml" "$work/kubeconfig.raw" 2>/dev/null; then break; fi
+  test "$(docker inspect -f '{{.State.Running}}' "$cluster")" = true
+  sleep 3
+done
+test -s "$work/kubeconfig.raw"
+sed 's#https://127.0.0.1:6443#https://127.0.0.1:16443#' "$work/kubeconfig.raw" > "$KUBECONFIG"
+chmod 600 "$KUBECONFIG"
+grep -q 'server: https://127.0.0.1:16443' "$KUBECONFIG"
+for i in $(seq 1 60); do
+  if kubectl get --raw=/readyz >/dev/null 2>&1 && kubectl get nodes -o name | grep -q '^node/'; then break; fi
+  sleep 2
+done
 kubectl wait --for=condition=Ready node --all --timeout=120s
 kubectl get --raw=/readyz
 kubectl -n kube-system rollout status deployment/traefik --timeout=180s
