@@ -1,0 +1,65 @@
+# Manual, D0 only. Promote after independent review; no automated trigger.
+name: CLOUD-K8S-01
+on:
+  workflow_dispatch:
+    inputs:
+      admission:
+        description: "Approved order: CLOUD-K8S-01"
+        required: true
+        type: string
+      reviewed_sha:
+        description: "Exact reviewed default-branch commit SHA"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: cloud-k8s-01
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.event.repository.private == false && github.ref == 'refs/heads/main' && inputs.admission == 'CLOUD-K8S-01' && inputs.reviewed_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      D0_APPROVED: ${{ inputs.admission }}
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+    steps:
+      - name: Checkout public reviewed revision without credentials
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          git init candidate
+          git -C candidate remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C candidate fetch --no-tags --depth=1 origin "$REVIEWED_SHA"
+          git -C candidate checkout --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$REVIEWED_SHA"
+          bash -n candidate/fixtures/kubernetes/run.sh
+      - name: Run isolated Kubernetes proof
+        shell: bash
+        working-directory: candidate
+        timeout-minutes: 12
+        run: timeout --signal=TERM --kill-after=30s 10m bash fixtures/kubernetes/run.sh
+      - name: Verify disposable cluster cleanup
+        if: always()
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$(id -u)" != 0 ]]
+          [[ -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]]
+          test "$(command docker context inspect --format '{{.Endpoints.docker.Host}}' "$(command docker context show)")" = unix:///var/run/docker.sock
+          docker(){ command docker --host unix:///var/run/docker.sock "$@"; }
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          cluster="cloud-k8s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          work="${RUNNER_TEMP:?}/$cluster"
+          docker info --format '{{.ServerVersion}}' >/dev/null
+          # Independent, read-only verification: never delete an unclaimed resource.
+          remaining=$(docker ps -aq --filter "name=^/${cluster}$")
+          labels=$(docker ps -aq --filter "label=org.anima.d0-run=$cluster")
+          [[ -z "$remaining" && -z "$labels" ]]
+          [[ ! -e "$work" && ! -L "$work" ]]
+          echo 'CLEANUP_CONFIRMED'

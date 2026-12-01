@@ -1,0 +1,512 @@
+{
+  "apiVersion": "v1",
+  "kind": "ConfigMap",
+  "metadata": {
+    "name": "portal-config",
+    "namespace": "synthetic-lab"
+  },
+  "data": {
+    "index.html": "<!doctype html><title>Synthetic Lab</title><h1>Cloud Kubernetes Lab</h1><p>Public/synthetic fixtures only.</p>\n"
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "portal",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "replicas": 1,
+    "strategy": {
+      "type": "Recreate"
+    },
+    "selector": {
+      "matchLabels": {
+        "app": "portal"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "portal"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "portal",
+            "image": "docker.io/library/nginx@sha256:0dcc88822d45581e65ae329f8be769762bf628d3b2bb7d2a077d4aa5c98b30e3",
+            "ports": [
+              {
+                "name": "http",
+                "containerPort": 80
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "32Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "128Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false
+            },
+            "readinessProbe": {
+              "tcpSocket": {
+                "port": "http"
+              },
+              "periodSeconds": 5
+            },
+            "volumeMounts": [
+              {
+                "name": "config",
+                "mountPath": "/usr/share/nginx/html",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "config",
+            "configMap": {
+              "name": "portal-config"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "portal",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "type": "ClusterIP",
+    "selector": {
+      "app": "portal"
+    },
+    "ports": [
+      {
+        "name": "http",
+        "port": 80,
+        "targetPort": "http",
+        "protocol": "TCP"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "networking.k8s.io/v1",
+  "kind": "Ingress",
+  "metadata": {
+    "name": "portal",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "ingressClassName": "traefik",
+    "rules": [
+      {
+        "host": "portal.example.test",
+        "http": {
+          "paths": [
+            {
+              "path": "/",
+              "pathType": "Prefix",
+              "backend": {
+                "service": {
+                  "name": "portal",
+                  "port": {
+                    "name": "http"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "PersistentVolumeClaim",
+  "metadata": {
+    "name": "dns-config",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "storageClassName": "local-path",
+    "accessModes": [
+      "ReadWriteOnce"
+    ],
+    "resources": {
+      "requests": {
+        "storage": "1Gi"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "PersistentVolumeClaim",
+  "metadata": {
+    "name": "dns-work",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "storageClassName": "local-path",
+    "accessModes": [
+      "ReadWriteOnce"
+    ],
+    "resources": {
+      "requests": {
+        "storage": "1Gi"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "dns",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "replicas": 1,
+    "strategy": {
+      "type": "Recreate"
+    },
+    "selector": {
+      "matchLabels": {
+        "app": "dns"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "dns"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "dns",
+            "image": "docker.io/adguard/adguardhome@sha256:abadc6ec47f8ca385cb38f2abfeb11ca6a2b0277964967b1954c63e11b517f4f",
+            "ports": [
+              {
+                "name": "http",
+                "containerPort": 3000
+              },
+              {
+                "name": "dns-udp",
+                "containerPort": 53,
+                "protocol": "UDP"
+              },
+              {
+                "name": "dns-tcp",
+                "containerPort": 53,
+                "protocol": "TCP"
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "64Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "256Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false
+            },
+            "readinessProbe": {
+              "tcpSocket": {
+                "port": "http"
+              },
+              "periodSeconds": 5
+            },
+            "volumeMounts": [
+              {
+                "name": "dns-config",
+                "mountPath": "/opt/adguardhome/conf"
+              },
+              {
+                "name": "dns-work",
+                "mountPath": "/opt/adguardhome/work"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "dns-config",
+            "persistentVolumeClaim": {
+              "claimName": "dns-config"
+            }
+          },
+          {
+            "name": "dns-work",
+            "persistentVolumeClaim": {
+              "claimName": "dns-work"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "dns",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "type": "ClusterIP",
+    "selector": {
+      "app": "dns"
+    },
+    "ports": [
+      {
+        "name": "http",
+        "port": 3000,
+        "targetPort": "http",
+        "protocol": "TCP"
+      },
+      {
+        "name": "dns-udp",
+        "port": 53,
+        "targetPort": "dns-udp",
+        "protocol": "UDP"
+      },
+      {
+        "name": "dns-tcp",
+        "port": 53,
+        "targetPort": "dns-tcp",
+        "protocol": "TCP"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "networking.k8s.io/v1",
+  "kind": "Ingress",
+  "metadata": {
+    "name": "dns",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "ingressClassName": "traefik",
+    "rules": [
+      {
+        "host": "dns.example.test",
+        "http": {
+          "paths": [
+            {
+              "path": "/",
+              "pathType": "Prefix",
+              "backend": {
+                "service": {
+                  "name": "dns",
+                  "port": {
+                    "name": "http"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "PersistentVolumeClaim",
+  "metadata": {
+    "name": "monitor-data",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "storageClassName": "local-path",
+    "accessModes": [
+      "ReadWriteOnce"
+    ],
+    "resources": {
+      "requests": {
+        "storage": "1Gi"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "monitor",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "replicas": 1,
+    "strategy": {
+      "type": "Recreate"
+    },
+    "selector": {
+      "matchLabels": {
+        "app": "monitor"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "monitor"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "monitor",
+            "image": "docker.io/louislam/uptime-kuma@sha256:22f93b4ee7d963be1222cbe198e024cf3eb8898b397bd0339e2ff4988797329e",
+            "ports": [
+              {
+                "name": "http",
+                "containerPort": 3001
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "500m",
+                "memory": "768Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false
+            },
+            "readinessProbe": {
+              "tcpSocket": {
+                "port": "http"
+              },
+              "periodSeconds": 5
+            },
+            "volumeMounts": [
+              {
+                "name": "monitor-data",
+                "mountPath": "/app/data"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "monitor-data",
+            "persistentVolumeClaim": {
+              "claimName": "monitor-data"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "monitor",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "type": "ClusterIP",
+    "selector": {
+      "app": "monitor"
+    },
+    "ports": [
+      {
+        "name": "http",
+        "port": 3001,
+        "targetPort": "http",
+        "protocol": "TCP"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "networking.k8s.io/v1",
+  "kind": "Ingress",
+  "metadata": {
+    "name": "monitor",
+    "namespace": "synthetic-lab"
+  },
+  "spec": {
+    "ingressClassName": "traefik",
+    "rules": [
+      {
+        "host": "monitor.example.test",
+        "http": {
+          "paths": [
+            {
+              "path": "/",
+              "pathType": "Prefix",
+              "backend": {
+                "service": {
+                  "name": "monitor",
+                  "port": {
+                    "name": "http"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
