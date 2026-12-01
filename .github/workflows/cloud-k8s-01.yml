@@ -1,0 +1,43 @@
+# Manual, D0 only. Promote after independent review; no automated trigger.
+name: CLOUD-K8S-01
+on:
+  workflow_dispatch:
+    inputs:
+      admission:
+        description: "Approved order: CLOUD-K8S-01"
+        required: true
+        type: string
+      reviewed_sha:
+        description: "Exact reviewed default-branch commit SHA"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: cloud-k8s-01
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false && github.ref == 'refs/heads/main' && inputs.admission == 'CLOUD-K8S-01' && inputs.reviewed_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      D0_APPROVED: ${{ inputs.admission }}
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+    steps:
+      - name: Checkout public reviewed revision without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          git init candidate
+          git -C candidate remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C candidate fetch --no-tags --depth=1 origin "$REVIEWED_SHA"
+          git -C candidate checkout --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$REVIEWED_SHA"
+          bash -n candidate/fixtures/kubernetes/run.sh
+      - name: Run isolated Kubernetes proof
+        shell: bash
+        working-directory: candidate
+        run: bash fixtures/kubernetes/run.sh
