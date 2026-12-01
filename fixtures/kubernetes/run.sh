@@ -44,7 +44,7 @@ if docker container inspect "$cluster" >/dev/null 2>&1; then exit 1; fi
 docker pull --platform linux/amd64 "$K3S_IMAGE"
 created=1
 docker run -d --privileged --name "$cluster" --hostname "$cluster" --publish 127.0.0.1:16443:6443 --mount "type=bind,source=$PWD/traefik-config.yaml,target=/var/lib/rancher/k3s/server/manifests/d0-traefik-config.yaml,readonly" "$K3S_IMAGE" server --disable=servicelb --tls-san=127.0.0.1 >/dev/null
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if docker cp "$cluster:/etc/rancher/k3s/k3s.yaml" "$work/kubeconfig.raw" 2>/dev/null; then break; fi
   test "$(docker inspect -f '{{.State.Running}}' "$cluster")" = true
   sleep 3
@@ -53,12 +53,17 @@ test -s "$work/kubeconfig.raw"
 sed 's#https://127.0.0.1:6443#https://127.0.0.1:16443#' "$work/kubeconfig.raw" > "$KUBECONFIG"
 chmod 600 "$KUBECONFIG"
 grep -q 'server: https://127.0.0.1:16443' "$KUBECONFIG"
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if kubectl get --raw=/readyz >/dev/null 2>&1 && kubectl get nodes -o name | grep -q '^node/'; then break; fi
   sleep 2
 done
+kubectl get nodes -o name | grep -q '^node/'
 kubectl wait --for=condition=Ready node --all --timeout=120s
 kubectl get --raw=/readyz
+for _ in $(seq 1 60); do
+  if kubectl -n kube-system get deployment traefik >/dev/null 2>&1; then break; fi
+  sleep 2
+done
 kubectl -n kube-system rollout status deployment/traefik --timeout=180s
 test "$(kubectl -n kube-system get svc traefik -o jsonpath='{.spec.type}')" = ClusterIP
 kubectl create namespace synthetic-lab --dry-run=client -o yaml | kubectl apply -f -
@@ -71,7 +76,7 @@ kubectl -n synthetic-lab get pods,pvc,svc,ingress,networkpolicy
 kubectl -n synthetic-lab get pods -o json | python3 -c 'import json,sys; print(json.dumps([(p["metadata"]["name"],c.get("imageID")) for p in json.load(sys.stdin)["items"] for c in p["status"].get("containerStatuses",[])],indent=2))'
 kubectl -n kube-system port-forward --address 127.0.0.1 svc/traefik 18080:80 >"$work/pf.log" 2>&1 &
 pf=$!
-for i in $(seq 1 20); do
+for _ in $(seq 1 20); do
   if grep -q 'Forwarding from 127.0.0.1:18080' "$work/pf.log"; then break; fi
   kill -0 "$pf"
   sleep 1
