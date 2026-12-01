@@ -74,7 +74,7 @@
         "containers": [
           {
             "name": "portal",
-            "image": "nginx:1.28-alpine",
+            "image": "docker.io/library/nginx@sha256:0dcc88822d45581e65ae329f8be769762bf628d3b2bb7d2a077d4aa5c98b30e3",
             "ports": [
               {
                 "name": "http",
@@ -251,7 +251,7 @@
         "containers": [
           {
             "name": "dns",
-            "image": "adguard/adguardhome:v0.107.79",
+            "image": "docker.io/adguard/adguardhome@sha256:abadc6ec47f8ca385cb38f2abfeb11ca6a2b0277964967b1954c63e11b517f4f",
             "ports": [
               {
                 "name": "http",
@@ -439,7 +439,7 @@
         "containers": [
           {
             "name": "monitor",
-            "image": "louislam/uptime-kuma:2.5.5",
+            "image": "docker.io/louislam/uptime-kuma@sha256:22f93b4ee7d963be1222cbe198e024cf3eb8898b397bd0339e2ff4988797329e",
             "ports": [
               {
                 "name": "http",
