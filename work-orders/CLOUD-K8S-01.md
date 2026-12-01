@@ -52,3 +52,13 @@ checks. These are candidate test-oracle corrections, not proof of behavior.
 The manual dispatch remains an externally controlled one-use authorization,
 not a consumed token. No environment protection rule, private-network egress
 enforcement, runtime, cost or cleanup outcome is asserted.
+
+Third-review follow-up: simplify teardown. The active process removes only its
+captured container ID after matching its run label, and its claimed work
+directory. The fallback performs read-only checks; it never deletes an
+unclaimed resource. Interrupted creation or deletion yields UNKNOWN/FAIL,
+not success. The disposable hosted runner remains the final isolation
+boundary. Quota readback compares exact hard limits. Each ingress must match
+its intended direct backend and differ from both alternatives under the same
+Host header. This is a static candidate correction; runtime and independent
+review of the final SHA remain pending.

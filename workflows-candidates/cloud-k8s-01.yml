@@ -57,17 +57,8 @@ jobs:
           cluster="cloud-k8s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           work="${RUNNER_TEMP:?}/$cluster"
           docker info --format '{{.ServerVersion}}' >/dev/null
-          ids=$(docker ps -aq --filter "name=^/${cluster}$")
-          if [[ -n "$ids" ]]; then
-            test "$(docker inspect --format '{{index .Config.Labels "org.anima.d0-run"}}' "$cluster")" = "$cluster"
-            docker rm -f -v "$cluster"
-          fi
+          # Independent, read-only verification: never delete an unclaimed resource.
           remaining=$(docker ps -aq --filter "name=^/${cluster}$")
           test -z "$remaining"
-          if [[ -e "$work" || -L "$work" ]]; then
-            [[ -d "$work" && ! -L "$work" && -O "$work" ]]
-            test "$(cat "$work/.d0-owner")" = "$cluster"
-            rm -rf -- "$work"
-          fi
           [[ ! -e "$work" && ! -L "$work" ]]
           echo 'CLEANUP_CONFIRMED'
