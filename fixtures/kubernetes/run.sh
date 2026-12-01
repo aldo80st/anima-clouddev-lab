@@ -15,27 +15,38 @@ cluster="cloud-k8s-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 export KUBECONFIG="$work/kubeconfig"
 export PATH="$work:$PATH"
 pf=''
+ref_pf=''
 created=0
 cleanup(){
   rc=$?
   trap - EXIT
+  if [[ -n "$ref_pf" ]]; then kill "$ref_pf" 2>/dev/null || true; fi
   if [[ -n "$pf" ]]; then kill "$pf" 2>/dev/null || true; fi
   if ((created)); then
-    if docker container inspect "$cluster" >/dev/null 2>&1; then
-      if ! docker rm -f -v "$cluster" >/dev/null; then rc=1; fi
+    if ids=$(docker ps -aq --filter "name=^/${cluster}$"); then
+      if [[ -n "$ids" ]] && ! docker rm -f -v "$cluster" >/dev/null; then rc=1; fi
+    else rc=1
     fi
-    if docker container inspect "$cluster" >/dev/null 2>&1; then rc=1; fi
+    if ids=$(docker ps -aq --filter "name=^/${cluster}$") && [[ -z "$ids" ]]; then
+      echo 'CLEANUP_CONFIRMED'
+    else
+      echo 'CLEANUP_UNKNOWN_OR_FAILED'; rc=1
+    fi
   fi
   rm -rf "$work"
   echo "cleanup_exit=$rc utc=$(date -u +%FT%TZ)"
   exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+[[ -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]]
+test "$(docker context inspect --format '{{.Endpoints.docker.Host}}' "$(docker context show)")" = unix:///var/run/docker.sock
 echo "start_utc=$(date -u +%FT%TZ) sha=$(git rev-parse HEAD) run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
 docker info --format 'Docker {{.ServerVersion}}'
 free -m
 df -h .
-curl -fsSL --retry 2 "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$work/kubectl"
+curl -fsSL --retry 2 --max-time 45 "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$work/kubectl"
 printf '%s  %s\n' "$KUBECTL_SHA256" "$work/kubectl" | sha256sum -c -
 chmod 700 "$work/kubectl"
 kubectl version --client
@@ -66,7 +77,39 @@ for _ in $(seq 1 60); do
 done
 kubectl -n kube-system rollout status deployment/traefik --timeout=180s
 test "$(kubectl -n kube-system get svc traefik -o jsonpath='{.spec.type}')" = ClusterIP
-kubectl create namespace synthetic-lab --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f namespace.yaml
+test "$(kubectl get ns synthetic-lab -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" = baseline
+kubectl apply --dry-run=server -f guardrails.yaml >/dev/null
+kubectl apply -f guardrails.yaml
+kubectl -n synthetic-lab get networkpolicy default-restricted >/dev/null
+# Negative admission check; no Pod is created. Check the actual policy denial.
+if kubectl create --dry-run=server -f - >"$work/pod-negative.log" 2>&1 <<'POD'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: d0-denied
+  namespace: synthetic-lab
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  containers:
+  - name: denied
+    image: docker.io/library/nginx@sha256:0dcc88822d45581e65ae329f8be769762bf628d3b2bb7d2a077d4aa5c98b30e3
+    securityContext:
+      privileged: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 20m
+        memory: 32Mi
+POD
+then
+  echo 'FAIL privileged pod admitted'; exit 1
+fi
+grep -qi 'violates PodSecurity.*baseline' "$work/pod-negative.log"
+echo 'PASS baseline admission rejects privileged pod'
 kubectl apply --dry-run=server -f stack.yaml >/dev/null
 kubectl apply -f stack.yaml
 for app in portal dns monitor; do
@@ -81,16 +124,42 @@ for _ in $(seq 1 20); do
   kill -0 "$pf"
   sleep 1
 done
+# Compare ingress to the named service through a direct local reference.
+# Never follow redirects; retain exact response signatures, not bodies in logs.
 for host in portal dns monitor; do
-  status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -H "Host: $host.example.test" http://127.0.0.1:18080/)
-  case "$status" in 2??|3??) echo "PASS route=$host status=$status";; *) echo "FAIL route=$host status=$status"; exit 1;; esac
+  case "$host" in portal) port=80;; dns) port=3000;; monitor) port=3001;; esac
+  kubectl -n synthetic-lab port-forward --address 127.0.0.1 "svc/$host" "18081:$port" >"$work/ref.log" 2>&1 &
+  ref_pf=$!
+  for _ in $(seq 1 15); do
+    if grep -q 'Forwarding from 127.0.0.1:18081' "$work/ref.log"; then break; fi
+    kill -0 "$ref_pf"; sleep 1
+  done
+  grep -q 'Forwarding from 127.0.0.1:18081' "$work/ref.log"
+  a=$(curl -sS --max-time 10 -H "Host: $host.example.test" -D "$work/ingress.headers" -o "$work/ingress.body" -w '%{http_code}' http://127.0.0.1:18080/)
+  b=$(curl -sS --max-time 10 -H "Host: $host.example.test" -D "$work/direct.headers" -o "$work/direct.body" -w '%{http_code}' http://127.0.0.1:18081/)
+  test "$a" = "$b"
+  case "$a" in
+    2??) test -s "$work/direct.body"; cmp -s "$work/direct.body" "$work/ingress.body";;
+    3??)
+      direct_location=$(grep -i '^location:' "$work/direct.headers" | tr -d '\r')
+      ingress_location=$(grep -i '^location:' "$work/ingress.headers" | tr -d '\r')
+      test -n "$direct_location"; test "$direct_location" = "$ingress_location";;
+    *) echo "FAIL route=$host status=$a"; exit 1;;
+  esac
+  if [[ "$host" == portal ]]; then grep -Fq 'Cloud Kubernetes Lab' "$work/ingress.body"; fi
+  kill "$ref_pf"; wait "$ref_pf" 2>/dev/null || true; ref_pf=''
+  echo "PASS route=$host status=$a direct_reference_match=true"
 done
 test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -H 'Host: missing.example.test' http://127.0.0.1:18080/)" = 404
 echo 'PASS unknown hostname rejected'
 # Write a synthetic marker to a PVC, recreate pod, verify persistence.
+old_uid=$(kubectl -n synthetic-lab get pods -l app=monitor -o jsonpath='{.items[*].metadata.uid}')
+[[ "$old_uid" =~ ^[a-f0-9-]+$ ]]
 kubectl -n synthetic-lab exec deployment/monitor -- sh -c 'printf d0-marker > /app/data/.d0-marker'
 kubectl -n synthetic-lab rollout restart deployment/monitor
 kubectl -n synthetic-lab rollout status deployment/monitor --timeout=180s
+new_uid=$(kubectl -n synthetic-lab get pods -l app=monitor -o jsonpath='{.items[*].metadata.uid}')
+[[ "$new_uid" =~ ^[a-f0-9-]+$ && "$new_uid" != "$old_uid" ]]
 test "$(kubectl -n synthetic-lab exec deployment/monitor -- cat /app/data/.d0-marker)" = d0-marker
 echo 'PASS PVC persistence'
 test "$(kubectl -n synthetic-lab get svc -o json | python3 -c 'import json,sys; print(sum(s["spec"]["type"]!="ClusterIP" for s in json.load(sys.stdin)["items"]))')" = 0

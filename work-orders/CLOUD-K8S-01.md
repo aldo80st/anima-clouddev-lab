@@ -20,3 +20,24 @@ Tests: API readiness; bundled Traefik as ClusterIP; server-side schema; portal, 
 Evidence: exact run/attempt, SHA, UTC, versions, resources, exit status, test logs, cleanup, independent review. After the authorized attempt, disable the workflow and review evidence; no recurring schedule or promotion into private infrastructure. No run exists at this checkpoint.
 
 References: https://github.com/k3d-io/k3d/issues/1731 ; https://github.com/k3s-io/k3s/pkgs/container/k3s/ ; https://github.com/k3s-io/k3s/security/advisories ; https://docs.github.com/en/actions/concepts/billing-and-usage ; https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow .
+
+## Review reconciliation — 2026-12-01 (candidate, not executed)
+
+The workflow rejects reruns (run_attempt != 1), bounds the test step and
+reserves a separate teardown check. A second manual dispatch is not prevented
+by this check: the order remains single-use under owner-controlled admission
+and global exclusivity; disable the workflow after the one admitted attempt.
+The script requires the default local Unix Docker daemon and rejects overrides.
+The hosted VM boundary is not evidence of an enforced private/link-local
+egress restriction. Confirm actual runner isolation, no private attachments,
+approved outbound scope, zero incremental cost and exclusivity before activation.
+
+Namespace labels, quota and NetworkPolicy are applied before workloads; a
+server-side dry-run privileged Pod must be denied specifically by PodSecurity.
+Ingress checks compare HTTP status and response body or Location with a direct
+loopback reference to each service; the portal additionally checks its marker.
+PVC test requires a new Pod UID. NetworkPolicy connectivity enforcement and
+negative egress testing are still NOT_RUN; the manifest alone is not proof.
+Cleanup checks use a successful Docker query to distinguish confirmed absence
+from a failed daemon query; forced runner cancellation can still leave cleanup
+UNKNOWN until verified. No new cluster or workflow run has occurred.
